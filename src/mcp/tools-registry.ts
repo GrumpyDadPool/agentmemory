@@ -1,3 +1,4 @@
+import { MEMORY_TYPES } from "./remember-arguments.js";
 import { workspaceTools } from "./workspace-tools.js";
 
 export type McpToolAnnotations = {
@@ -141,8 +142,8 @@ export const CORE_TOOLS: McpToolDef[] = [
         },
         type: {
           type: "string",
-          description:
-            "Memory type: pattern, preference, architecture, bug, workflow, or fact",
+          enum: [...MEMORY_TYPES],
+          description: "Choose the closest category for the decision or omit this field to save a fact.",
         },
         concepts: {
           type: "string",
@@ -154,7 +155,7 @@ export const CORE_TOOLS: McpToolDef[] = [
         },
         ttlDays: {
           type: "number",
-          description: "Forget this memory after this many days. Omit to keep it until it is removed.",
+          description: "Number of days until expiry. For a permanent memory, omit this field instead of sending null.",
         },
         sourceObservationIds: {
           type: "array",
@@ -314,7 +315,7 @@ export const CORE_TOOLS: McpToolDef[] = [
         collectionLimit: {
           type: "number",
           description:
-            "Rows per page for memories, summaries, graphNodes, lessons and the other top-level collections; access logs follow the memories on the page. Sessions and their observations are paged only by maxSessions and offset, so pass collections to leave them out of each page",
+            "Rows per page for memories, summaries, graphNodes, lessons and other top-level collections. Use maxSessions and offset for sessions and their observations. Access logs follow their targets on each page.",
         },
         collectionOffset: {
           type: "number",
@@ -323,7 +324,7 @@ export const CORE_TOOLS: McpToolDef[] = [
         collections: {
           type: "string",
           description:
-            "Comma-separated collections to return, e.g. memories,lessons. Sessions and their observations come back only when the list names sessions, access logs only together with memories. Unknown names are ignored. Omit for everything. A paged or selected export cannot be imported with strategy replace.",
+            "Comma-separated collections to return. Select sessions for observations. Pair accessLogs with memories, lessons or sessions to include their logs. Selecting accessLogs alone returns no rows. Unknown names are ignored. Omit for everything. A paged or selected export cannot be imported with strategy replace.",
         },
       },
     },

@@ -15,8 +15,15 @@ npm run dev
 
 `npm run dev` and `npm run build` first run `scripts/gen-meta.mjs`. It reads
 the repository's package version, source counts and changelog, and refreshes
-public GitHub and npm statistics. Failed network requests retain the previous
-statistics. Keep the full repository checkout available when building.
+public GitHub and npm statistics. Keep the full repository checkout available
+when building, including `lib/generated-meta.json` for offline builds.
+
+The site revalidates GitHub counts on requests every 15 minutes. Stars and
+forks come from the repository API. Contributors use the total displayed
+on GitHub's public repository sidebar. Its JSON format is undocumented, so
+a failed request or a changed response shape leaves the saved total in place.
+The optional `GITHUB_TOKEN` is sent only to the GitHub API. The build also
+refreshes releases and npm downloads. The homepage rechecks downloads hourly.
 
 To check the production build locally:
 
@@ -77,11 +84,17 @@ run. Dated external results have their own sources in `app/vs/PublishedRun.tsx`.
 ## Agent-facing responses
 
 - `proxy.ts` uses the `Accept` header to select a format. A `text/markdown`
-  request gets Markdown for `/`, `/about`, `/benchmarks` and `/contact`, and
+  request gets Markdown for `/`, `/about`, `/benchmarks`, `/contact`,
+  research posts, `/agents` and each `/agents/<id>`, and
   a Markdown 404 for unknown paths. `/api/*`, and unknown paths
   requested with `Accept: application/json`, get a JSON 404. Every answer from the
   proxy sends `Vary: Accept`. Known paths live in `lib/routes.ts`, which also feeds
   the sitemap.
+- Each client has a static HTML guide, a matching `.md` URL for readers that
+  cannot set request headers, and a setup record in `/agents.json`. Add clients
+  to `lib/site.ts` or `lib/mcp-clients.ts`. The guide, sitemap, directory and
+  both LLM indexes share this list. Include a host-specific configuration step
+  and distinguish in-app commands from terminal commands.
 - `public/openapi.json` describes the local REST API of a self-hosted agentmemory
   server. `npm run docs:sync` at the repository root regenerates it from the route
   registrations in `src/triggers` and `src/mcp` (`scripts/openapi.ts`), and
