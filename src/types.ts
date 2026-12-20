@@ -9,6 +9,11 @@ export interface Session {
   observationCount: number;
   model?: string;
   tags?: string[];
+  // What the session is about, for lists. titleAt is the time of the prompt it came from; without it, the agent named the session itself.
+  title?: string;
+  titleAt?: string;
+  // The files it edited, for a session whose prompts don't say what it is about.
+  fallbackTitle?: string;
   firstPrompt?: string;
   summary?: string;
   commitShas?: string[];
@@ -274,6 +279,7 @@ export interface FunctionMetrics {
   avgLatencyMs: number;
   avgQualityScore: number;
   recent?: string;
+  lastCallAt?: string;
 }
 
 export interface HealthSnapshot {
@@ -570,6 +576,7 @@ export interface GraphRetrievalIndexControl {
   updatedAt: string;
   pending?: { kind: "node" | "edge" | "history"; id: string };
   batchPending?: boolean;
+  snapshotStale?: boolean;
   error?: string;
 }
 
