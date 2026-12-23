@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir, platform } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 //#region src/cli-data-dir.ts
 function argValue(args, name) {
 	const equals = `${name}=`;
@@ -266,6 +266,9 @@ function hookSetting(name, env = process.env) {
 	if (name === "AGENTMEMORY_SECRET" && optionKey in env) return void 0;
 	return filled(env[name]);
 }
+function hookAgentId() {
+	return hookSetting("AGENT_ID")?.trim().slice(0, 128);
+}
 function endpointSettings(env = process.env) {
 	const hostUrl = hookSetting("AGENTMEMORY_URL", env);
 	const file = env.AGENTMEMORY_CREDENTIAL_MODE === "explicit" ? void 0 : readClientFileSettings(env.AGENTMEMORY_ENV_FILE);
@@ -468,6 +471,18 @@ function spoolDir(env = process.env) {
 		env,
 		adoptLegacy: false
 	}).dataDir, "capture-spool");
+}
+function withQueueAgent(record, dir) {
+	if (!/^endpoint-[0-9a-f]{64}$/.test(basename(dir))) return record;
+	const { agentId } = record.body;
+	if (typeof agentId === "string" && agentId.trim()) return record;
+	return {
+		...record,
+		body: {
+			...record.body,
+			agentId: "dsh"
+		}
+	};
 }
 function spoolReadDirs(env = process.env) {
 	const current = spoolDir(env);
@@ -1042,6 +1057,10 @@ async function drainSpool(url, send, options = {}) {
 				leftover.push(rec);
 				continue;
 			}
+			if (options.eligible && (!await options.eligible(rec).catch(() => false) || Date.now() >= deadline)) {
+				leftover.push(rec);
+				continue;
+			}
 			if (!ownsDrain() || !valid()) return changedClaim();
 			let outcome;
 			try {
@@ -1058,7 +1077,7 @@ async function drainSpool(url, send, options = {}) {
 				if (policy.enabled && !copy) outcome = "deferred";
 				else {
 					processed++;
-					const sent = await send(rec);
+					const sent = await send(withQueueAgent(rec, paths.dir));
 					outcome = typeof sent === "string" ? sent : sent.outcome;
 					if (copy && typeof sent !== "string" && sent.mark && (outcome === "delivered" || outcome === "duplicate")) {
 						const writePolicy = sameFile && migrating ? {
@@ -1273,9 +1292,11 @@ function startDrainChild() {
 async function captureObservation(body, timeoutMs) {
 	if (transportBlocked()) return "dropped";
 	const eventId = body.eventId ?? deriveEventId(body.hookType, body.sessionId, null, body.data);
+	const agentId = hookAgentId();
 	const payload = {
 		...body,
-		eventId
+		eventId,
+		...agentId ? { agentId } : {}
 	};
 	const queue = (reason) => appendSpool(REST_URL, eventId, payload, reason).spooled ? "spooled" : "dropped";
 	const deadline = Date.now() + timeoutMs;
