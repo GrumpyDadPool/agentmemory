@@ -3,8 +3,9 @@ export interface Session {
   project: string;
   cwd: string;
   startedAt: string;
-  // Resumes refresh startedAt for retrieval. Summary coverage follows the original start.
+  // Retrieval uses the latest start and directory. Summary coverage follows the original pair.
   firstStartedAt?: string;
+  firstCwd?: string;
   updatedAt?: string;
   endedAt?: string;
   status: "active" | "completed" | "abandoned";
@@ -26,6 +27,13 @@ export interface Session {
   summary?: string;
   commitShas?: string[];
   agentId?: string;
+}
+
+// Keep the original path in restorable state only. Session readers need the current cwd.
+export function publicSession(session: Session): Omit<Session, "firstCwd"> {
+  if (session.firstCwd === undefined) return session;
+  const { firstCwd: _, ...visible } = session;
+  return visible;
 }
 
 export interface ProjectSessionIndexEntry {
