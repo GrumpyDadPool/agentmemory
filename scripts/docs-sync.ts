@@ -105,7 +105,7 @@ function sourceFiles(): string[] {
   return trackedFiles().filter((f) => f.startsWith("src/") && f.endsWith(".ts"));
 }
 
-function countTests(): number | null {
+function countListedTests(): number | null {
   try {
     const out = execFileSync(
       process.execPath,
@@ -195,11 +195,11 @@ const FACTS: Fact[] = [
     label: "tests",
     legacyValues: ["3000+", "3400+"],
     value: () => {
-      const n = countTests();
+      const n = countListedTests();
       return n === null ? null : `${floorTo(n, 100)}+`;
     },
     nouns: [
-      "tests passing", "tests", "Tests", "test", "de teste", "个测试", "個測試", "testes", "pruebas", "тест", "テスト", "测试", "測試", "테스트", "bestandene Tests",
+      "tests", "Tests", "test", "de teste", "个测试", "個測試", "testes", "pruebas", "тест", "テスト", "测试", "測試", "테스트", "bestandene Tests",
       "beståede test", "godkända test", "zaliczonych test", "επιτυχημένες δοκιμ", "δοκιμ", "sikeres teszt", "teszt", "pengujian", "件のテスト", "개",
       "pumapasang test", "na test", "รายการ", "การทดสอบ", "בדיקות", "اختبار", "ٹیسٹس", "টেস্ট", "项测试", "項測試", "testů", "testiä",
     ],
@@ -345,24 +345,30 @@ function benchmarkResults() {
   const answerPath = "website/public/longmemeval-answers.json";
   const gradePath = "website/public/benchmark-grades.json";
   const answers = JSON.parse(read(answerPath)) as typeof import("../website/public/longmemeval-answers.json");
-  const { comparisons, locomo } = JSON.parse(read(gradePath)) as typeof import("../website/public/benchmark-grades.json");
+  const { beam, comparisons, locomo } = JSON.parse(read(gradePath)) as typeof import("../website/public/benchmark-grades.json");
   const { primary } = JSON.parse(read("website/public/multi-hop-evidence.json")) as typeof import("../website/public/multi-hop-evidence.json");
-  const row = (path: string, name: string, protocol: string, summary: string, score: number) => {
+  const row = (path: string, name: string, metric: string, summary: string, score: number, decimal = false) => {
     if (!Number.isFinite(score) || score < 0 || score > 1) throw new Error(`Invalid score for ${name} in ${path}`);
-    return `| [${name}](${path}) | ${protocol} | **${(100 * score).toFixed(1)}%** (${summary}) |`;
+    const value = decimal ? score.toFixed(3) : (100 * score).toFixed(1) + "%";
+    return `| [${name}](${path}) | ${metric} | **${value}** (${summary}) |`;
+  };
+  const graded = (name: string, metric?: string) => {
+    const run = comparisons.find(entry => entry.name === name);
+    if (!run) throw new Error(`Missing ${name} in ${gradePath}`);
+    const label = name === "EventQA" ? "MemoryAgentBench · EventQA" : name;
+    return row(gradePath, label, metric ?? run.protocol, run.summary, run.score);
   };
   const table = [
     "<!-- benchmark-results -->",
     "",
-    "| Benchmark | Method | Result |",
+    "| Benchmark | Metric | Result |",
     "| --- | --- | --- |",
-    row(answerPath, "LongMemEval-S", `Judged answers · \`${answers.readerMode}\``, `${answers.correct} of ${answers.questions} correct`, answers.accuracy),
-    ...["LoCoMo", "EventQA", "LongMemEval-S retrieval"].map(name => {
-      const run = comparisons.find(entry => entry.name === name);
-      if (!run) throw new Error(`Missing ${name} in ${gradePath}`);
-      const label = name === "EventQA" ? "MemoryAgentBench · EventQA" : name;
-      return row(gradePath, label, run.protocol, run.summary, run.score);
-    }),
+    row(answerPath, "LongMemEval-S", "Answer accuracy", `${answers.correct} of ${answers.questions} correct`, answers.accuracy),
+    graded("LoCoMo", "Answer accuracy"),
+    graded("EventQA"),
+    ...beam.map(run => row(gradePath, "BEAM " + run.tier, "Rubric coverage",
+      `${run.retained} of ${run.questionCount} questions scored`, run.overall, true)),
+    graded("LongMemEval-S retrieval"),
     "",
     "<!-- /benchmark-results -->",
   ].join("\n");
@@ -449,6 +455,9 @@ function main(): void {
   const results = /<!-- benchmark-results -->[\s\S]*?<!-- \/benchmark-results -->/;
   let readme = files.get("README.md");
   if (!readme || !results.test(readme)) throw new Error("README.md is missing the benchmark-results block.");
+  const testCount = Number.parseInt(nextState.facts.tests[0], 10).toLocaleString("en-US");
+  readme = readme.replace(/(<img src="assets\/tags\/stat-tests\.svg" alt=")[^"]*"/g,
+    (_, prefix: string) => `${prefix}${testCount}+ tests"`);
   const anchor = releaseAnchor(changelog, version);
   if (releases[0]?.version === version && anchor) {
     readme = readme

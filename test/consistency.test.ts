@@ -81,7 +81,7 @@ describe("Consistency checks", () => {
 
   it("reports graded answers and top-five retrieval with their own denominators", () => {
     const answers = JSON.parse(readText("website/public/longmemeval-answers.json"));
-    const { locomo, longMemEvalRetrieval, memoryAgentBench } = JSON.parse(readText("website/public/benchmark-grades.json"));
+    const { beam, locomo, longMemEvalRetrieval, memoryAgentBench } = JSON.parse(readText("website/public/benchmark-grades.json"));
     let eventHits = 0;
     let eventTotal = 0;
     for (const group of memoryAgentBench.groups.events) {
@@ -89,7 +89,8 @@ describe("Consistency checks", () => {
       eventHits += group.correct;
       eventTotal += group.questions;
     }
-    const rows = readText("README.md").split("<!-- benchmark-results -->")[1]?.split("<!-- /benchmark-results -->")[0].split("\n");
+    const visible = readText("README.md").replace(/<details>[\s\S]*?<\/details>/g, "");
+    const rows = visible.split("<!-- benchmark-results -->")[1]?.split("<!-- /benchmark-results -->")[0].split("\n");
     for (const [name, hits, total] of [
       ["LongMemEval-S", answers.correct, answers.questions],
       ["LoCoMo", locomo.correct, locomo.questionCount],
@@ -99,6 +100,12 @@ describe("Consistency checks", () => {
       const row = rows?.find(line => line.startsWith(`| [${name}]`));
       expect(row, name).toContain(`${hits.toLocaleString("en-US")} of ${total.toLocaleString("en-US")}`);
       expect(row, name).toContain(`${(100 * hits / total).toFixed(1)}%`);
+    }
+    const coverage = rows?.filter(line => line.startsWith("| [BEAM "));
+    expect(coverage).toHaveLength(beam.length);
+    for (const run of beam) {
+      const row = coverage?.find(line => line.startsWith(`| [BEAM ${run.tier}]`));
+      expect(row).toContain(`| Rubric coverage | **${run.overall.toFixed(3)}** (${run.retained} of ${run.questionCount} questions scored)`);
     }
   });
 
@@ -182,14 +189,15 @@ describe("Consistency checks", () => {
     const readme = readText("README.md");
     const counts = [
       guide?.match(/^- ([\d,]+\+?) tests\b/m),
-      readme.match(/alt="([\d,]+\+?) tests passing"/),
+      readme.match(/alt="([\d,]+\+?) tests"/),
       readme.match(/^npm test\s+# ([\d,]+\+?) tests\b/m),
     ];
     for (const match of counts) expect(match?.[1].replaceAll(",", "")).toBe(count);
     for (const folder of ["assets/tags", "assets/tags/light"]) {
       const badge = readText(`${folder}/stat-tests.svg`);
       expect(badge).toContain(`>${count}</text>`);
-      expect(badge).toContain(`aria-label="TESTS PASSING: ${count}"`);
+      expect(badge).toContain(`aria-label="TESTS: ${count}"`);
+      expect(badge).toContain(">TESTS</text>");
     }
   });
 
