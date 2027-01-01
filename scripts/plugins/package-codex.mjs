@@ -23,6 +23,8 @@ const skillCount = readdirSync(join(plugin, "skills"))
   .filter(name => existsSync(join(plugin, "skills", name, "SKILL.md"))).length;
 const SKILLS_README = `# Agent Memory skills for Codex
 
+Start with **Help me set up AgentMemory in Codex. Check my connection and ask before changing anything.** The onboarding skill walks you through a first save and a fresh-session recall.
+
 This package contains ${skillCount} Codex skills. You can draft a note without installing anything else.
 Try “Use only this chat to draft an unsaved brief I can paste into my next session. Include the goal, one decision and the next step.”
 
@@ -36,16 +38,17 @@ npm install -g @agentmemory/agentmemory
 agentmemory
 \`\`\`
 
-In a second terminal, check the server and connect Codex.
+Open Codex once, then check the server in a second terminal. Preview the connection and run the last command only if it targets the right profile and you need it.
 
 \`\`\`bash
 agentmemory status
+agentmemory connect codex --dry-run
 agentmemory connect codex
 \`\`\`
 
 Restart Codex and ask it to check the connection without saving anything.
 Choose a non-sensitive decision and ask Codex to remember it for this project.
-Check the returned memory ID. In a new session in the same project, ask for the decision and its ID.
+Keep the returned server ID. In a fresh session in the same project, ask for the decision without giving away the answer. Compare its text and ID with your receipt. A local fallback receipt only confirms a local write.
 
 This package includes no MCP server or hooks. \`connect codex\` adds the MCP connection to \`~/.codex/config.toml\`.
 Keyword recall needs no model key. Automatic capture requires separate trusted hooks.
@@ -78,11 +81,12 @@ for (const [flavor, { mcp, hooks }] of Object.entries(FLAVORS)) {
     delete manifest.mcpServers;
     manifest.description = `${skillCount} Codex skills to draft a project brief, connect Agent Memory and recall decisions across sessions.`;
     manifest.interface.shortDescription = "Project notes for Codex";
+    manifest.interface.termsOfServiceURL = `${manifest.repository}/blob/v${pkg.version}/LICENSE`;
     manifest.interface.longDescription = "Draft a brief from this chat to paste into your next session. To save and recall decisions in Codex, run Agent Memory locally with Node.js 20+ and connect it using agentmemory connect codex. This skills-only package includes no MCP server or capture hooks. Keyword recall needs no model key. Optional external providers may receive selected data when enabled.";
     manifest.interface.defaultPrompt = [
       "Draft an unsaved brief from this chat that I can paste into my next session.",
       "Check my Codex memory connection without saving anything. Help me set it up if needed.",
-      "Help me choose one decision to save, ask before saving it, then show me how to recall it.",
+      "Help me set up AgentMemory, ask before saving a decision and verify recall in a fresh session.",
     ];
     writeFileSync(join(destination, "README.md"), SKILLS_README);
   }
