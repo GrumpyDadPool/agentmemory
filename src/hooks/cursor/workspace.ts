@@ -2,18 +2,22 @@ import {
   chmodSync,
   closeSync,
   existsSync,
+  lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   readSync,
+  realpathSync,
   renameSync,
   readdirSync,
+  rmdirSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { execSync } from "node:child_process";
-import { dirname, join, basename } from "node:path";
+import { dirname, join, basename, posix } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { resolveProject as canonicalProject } from "../_project.js";
 import { workspaceFromCursorDb } from "./cursor-db.js";
@@ -45,6 +49,7 @@ type SessionCache = Record<string, SessionCacheEntry>;
 
 const SESSION_CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const SESSION_CACHE_MAX_ENTRIES = 200;
+const SESSION_CACHE_LOCK_MAX_AGE_MS = 30_000;
 
 export function normalizePathSlashes(value: unknown): string {
   return String(value).replace(/\\/g, "/");
@@ -101,27 +106,89 @@ function sleepMs(ms: number): void {
   }
 }
 
-function withSessionCacheLock<T>(fn: () => T): T | undefined {
-  const lockPath = `${SESSION_CACHE_PATH}.lock`;
-  mkdirSync(dirname(SESSION_CACHE_PATH), { recursive: true });
-  let fd: number | undefined;
-  for (let i = 0; i < 50; i++) {
+function removeSessionCacheLock(path: string, owner?: string): void {
+  if (owner) {
     try {
-      fd = openSync(lockPath, "wx");
-      break;
-    } catch {
-      sleepMs(10);
-    }
-  }
-  if (fd === undefined) return undefined;
-  try {
-    return fn();
-  } finally {
-    closeSync(fd);
-    try {
-      unlinkSync(lockPath);
+      unlinkSync(join(path, owner));
     } catch {}
   }
+  try {
+    rmdirSync(path);
+  } catch {}
+}
+
+function recoverSessionCacheLock(path: string): void {
+  try {
+    const lock = lstatSync(path);
+    if (lock.isFile() && lock.size === 0 && Date.now() - lock.mtimeMs > SESSION_CACHE_LOCK_MAX_AGE_MS) {
+      unlinkSync(path);
+    } else if (lock.isDirectory()) {
+      const owners = readdirSync(path);
+      if (owners.length === 0) {
+        removeSessionCacheLock(path);
+      } else if (owners.length === 1) {
+        const owner = owners[0]!;
+        const match = /^([1-9]\d*)-(\d+)-[a-zA-Z0-9]+$/.exec(owner);
+        if (!match) return;
+        const pid = Number(match[1]);
+        if (!Number.isSafeInteger(pid) || pid > 0x7fffffff) return;
+        if (Date.now() - Number(match[2]) > SESSION_CACHE_LOCK_MAX_AGE_MS) {
+          removeSessionCacheLock(path, owner);
+          return;
+        }
+        try {
+          process.kill(pid, 0);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ESRCH") removeSessionCacheLock(path, owner);
+        }
+      }
+    }
+  } catch {}
+}
+
+function isSessionCacheLockConflict(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code === "EEXIST" || code === "ENOTEMPTY" || code === "ENOTDIR") return true;
+  return process.platform === "win32" && (code === "EPERM" || code === "EACCES");
+}
+
+function withSessionCacheLock<T>(fn: (ownerPath: string) => T): T | undefined {
+  const lockPath = `${SESSION_CACHE_PATH}.lock`;
+  mkdirSync(dirname(SESSION_CACHE_PATH), { recursive: true });
+  let staging: string;
+  try {
+    staging = mkdtempSync(`${lockPath}.`);
+  } catch {
+    return undefined;
+  }
+  const owner = `${process.pid}-${Date.now()}-${staging.slice(lockPath.length + 1)}`;
+  try {
+    try {
+      writeFileSync(join(staging, owner), "");
+    } catch {
+      return undefined;
+    }
+    // Publish a nonempty directory atomically. Reclaimers can unlink only the
+    // owner they observed, and neither rename nor rmdir can replace a new owner.
+    for (let i = 0; i < 50; i++) {
+      try {
+        renameSync(staging, lockPath);
+      } catch (error) {
+        if (!isSessionCacheLockConflict(error)) return undefined;
+        recoverSessionCacheLock(lockPath);
+        sleepMs(10);
+        continue;
+      }
+      try {
+        return fn(join(lockPath, owner));
+      } finally {
+        removeSessionCacheLock(lockPath, owner);
+      }
+    }
+  } finally {
+    removeSessionCacheLock(staging, owner);
+  }
+  return undefined;
 }
 
 function loadSessionCache(): SessionCache {
@@ -146,7 +213,7 @@ function pruneSessionCache(cache: SessionCache, now: number): SessionCache {
 
 function rememberSession(sessionId: string | undefined, project: string, cwd: string): void {
   if (!sessionId || !project || project === ".cursor") return;
-  withSessionCacheLock(() => {
+  withSessionCacheLock((ownerPath) => {
     try {
       const now = Date.now();
       const previous = loadSessionCache();
@@ -154,7 +221,11 @@ function rememberSession(sessionId: string | undefined, project: string, cwd: st
       const cache = pruneSessionCache({ [sessionId]: { project, cwd, updatedAt: new Date(now).toISOString() }, ...previous }, now);
       const tmp = `${SESSION_CACHE_PATH}.${process.pid}.${Date.now()}.tmp`;
       writeFileSync(tmp, JSON.stringify(cache, null, 2));
-      renameSync(tmp, SESSION_CACHE_PATH);
+      if (existsSync(ownerPath)) {
+        renameSync(tmp, SESSION_CACHE_PATH);
+      } else {
+        unlinkSync(tmp);
+      }
     } catch {}
   });
 }
@@ -186,11 +257,23 @@ const SYSTEM_PATH_PREFIXES = [
   "/nix/",
 ];
 
-function isSystemPath(value: string): boolean {
-  const norm = normalizePathSlashes(value);
-  const temp = normalizePathSlashes(tmpdir()).replace(/\/$/, "");
-  if (norm.startsWith(`${temp}/`)) return false;
-  return SYSTEM_PATH_PREFIXES.some((prefix) => norm.startsWith(prefix));
+function normalizedPathForms(value: string): string[] {
+  const lexical = posix.normalize(normalizePathSlashes(value));
+  try {
+    const physical = posix.normalize(normalizePathSlashes(realpathSync.native(value)));
+    if (lexical !== physical) return [lexical, physical];
+  } catch {}
+  return [lexical];
+}
+
+export function isSystemPath(value: string): boolean {
+  if (/^(?:\/\/|\\\\)/.test(value)) return false;
+  const systemPaths = normalizedPathForms(value).filter((path) =>
+    SYSTEM_PATH_PREFIXES.some((prefix) => path === prefix.slice(0, -1) || path.startsWith(prefix)),
+  );
+  if (!systemPaths.length) return false;
+  const tempPrefixes = normalizedPathForms(tmpdir()).map((path) => `${path.replace(/\/$/, "")}/`);
+  return systemPaths.some((path) => !tempPrefixes.some((prefix) => path.startsWith(prefix)));
 }
 
 // tool_input carries whatever shape the tool used, so paths are harvested by
@@ -296,10 +379,11 @@ interface ResolvedProject {
   fromGitRoot: boolean;
 }
 
-function projectFromPath(targetPath: string): ResolvedProject {
+function projectFromPath(targetPath: string): ResolvedProject | null {
   try {
     return { name: canonicalProject(gitRootFromPath(targetPath)), fromGitRoot: true };
   } catch {
+    if (isSystemPath(targetPath)) return null;
     return { name: canonicalProject(targetPath), fromGitRoot: false };
   }
 }
@@ -605,6 +689,7 @@ function resolveFromPathCandidates(
     const existing = options.exact ? existingDirectory(candidate) : existingAncestor(candidate);
     if (!existing || isBadPath(existing)) continue;
     const project = projectFromPath(existing);
+    if (!project) continue;
     // $HOME is what a hook sees when the agent was launched with no workspace
     // at all. Accepting it invents a project named after the account -- real
     // sessions were being filed under "Andrew" with cwd C:\Users\Andrew --
@@ -646,11 +731,13 @@ export function reportedWorkspacePaths(data: HookData): unknown[] {
 
 export function resolveWorkspace(data: HookData): Workspace {
   const sessionId = [data?.["session_id"], data?.["sessionId"], data?.["conversation_id"]].find((value): value is string => typeof value === "string" && Boolean(value.trim()));
-  // A cached workspace that has since moved or been deleted is stale; fall
-  // through so the current payload can replace it.
+  // Ignore stale and misattributed entries so the current payload can replace them.
   const cached = recallSession(sessionId);
   if (cached?.cwd && !isBadPath(cached.cwd) && existingDirectory(cached.cwd)) {
-    return { project: canonicalProject(cached.cwd), cwd: cached.cwd };
+    const project = isSystemPath(cached.cwd)
+      ? projectFromPath(cached.cwd)?.name
+      : canonicalProject(cached.cwd);
+    if (project !== undefined) return { project, cwd: cached.cwd };
   }
 
   const fromPayload = debugLayer("payload", resolveFromPathCandidates(reportedWorkspacePaths(data), sessionId));

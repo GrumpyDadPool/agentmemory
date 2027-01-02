@@ -89,6 +89,8 @@ npx -y @agentmemory/agentmemory@latest
 
 Choose **keyless mode** for local keyword search. Setup starts the server. Connect your agent during setup or follow its [plugin instructions](#connect-your-agent), then reopen it in the project. Use one connection per client.
 
+**Prefer Rust or Blood?** [Run either experimental server from source](docs/native-servers.md) and verify recall from your agent. The npm quick start runs the Node.js server.
+
 <a id="real-time-viewer"></a><a id="why-agentmemory"></a><a id="memories"></a><a id="lessons"></a><a id="actions"></a><a id="crystals"></a><a id="viewer-access"></a>
 
 ## See what your agent remembers
@@ -229,13 +231,14 @@ A stronger reader could improve answer accuracy. To measure that effect, we woul
 **MCP** lets an agent save and search on request. For **automatic capture**, enable the hooks or native plugin your client supports.
 
 <p align="center">
+  <a href="https://claude.ai/customize/plugins/id/4eb40623-cdd6-4992-b676-e62f0a830327%40anthropic-plugin-directory?via=directory"><img src="https://img.shields.io/badge/Open%20in-Claude-b45332?style=flat" alt="Open Persistent AgentMemory in the Claude directory" /></a>
   <a href="https://chatgpt.com/plugins/plugins_6ac50a1b89948191906ff15c72357972"><img src="https://img.shields.io/badge/Open%20in-ChatGPT-0d876b?style=flat" alt="Open in ChatGPT to view the Codex skills" /></a>
   <a href="https://clawhub.ai/agentmemory/plugins/agentmemory"><img src="https://img.shields.io/badge/OpenClaw-ClawHub-c73c3c?style=flat" alt="OpenClaw plugin on ClawHub" /></a>
   <a href="https://hermes-agent.nousresearch.com/marketplace/agentmemory"><img src="https://img.shields.io/badge/Hermes-Marketplace-b87416?style=flat" alt="Hermes Marketplace listing" /></a>
-  <a href="https://github.com/rohitg00/agentmemory/tree/main/integrations/orca#install"><img src="https://img.shields.io/badge/Orca-Install%20plugin-595cce?style=flat" alt="Install the Orca plugin from GitHub" /></a>
+  <a href="https://orca.dev/plugins/rohitg00/agentmemory"><img src="https://img.shields.io/badge/Open%20in-Orca-595cce?style=flat" alt="Open AgentMemory in the Orca plugin directory" /></a>
 </p>
 
-The ChatGPT listing installs Codex skills. [Connect Codex to the server](docs/plugins/codex-local.md#official-listing) for memory tools. OpenClaw, Hermes and Orca each have their own plugin.
+The Claude and ChatGPT listings install skills only. To save and recall memories, connect [Claude Code](https://www.agent-memory.dev/docs/integrations/claude-code) or [Codex](docs/plugins/codex-local.md#official-listing) to your AgentMemory server.
 
 <table>
 <tr>
@@ -344,7 +347,9 @@ Use one setup per client to avoid duplicate events. Check [plugin commands and c
 <details>
 <summary><strong>Set up MCP, discover skills and enable optional tools</strong></summary>
 
-Start the server first. For a client with an `mcpServers` object, merge the `agentmemory` entry into its existing configuration.
+For Rust or Blood, use the [native MCP settings](docs/native-servers.md#connect-your-agent) to keep your agent on the intended store.
+
+For the default Node.js setup, start the server first. If your client has an `mcpServers` object, merge the `agentmemory` entry into its existing configuration.
 
 ```json
 {
@@ -592,11 +597,11 @@ This checkout can be ahead of the [published release](https://github.com/rohitg0
 
 ## Development
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/stat-tests.svg"><img src="assets/tags/stat-tests.svg" alt="10,700+ tests" height="38" /></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/tags/light/stat-tests.svg"><img src="assets/tags/stat-tests.svg" alt="10,900+ tests" height="38" /></picture>
 
 ```bash
 npm install --legacy-peer-deps
-npm test                  # 10,700+ tests
+npm test                  # 10,900+ tests
 npm run docs:check        # Check generated docs, benchmarks and diagrams
 ```
 

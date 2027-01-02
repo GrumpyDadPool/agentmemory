@@ -2,6 +2,8 @@
 
 [AgentMemory](../README.md) · [Documentation](https://www.agent-memory.dev/docs)
 
+**Using Rust or Blood?** Skip the npm daemon. Follow the [native MCP setup](native-servers.md#connect-your-agent) with the worker's HTTP port and credentials. For personal stdio, set `AGENTMEMORY_FORCE_PROXY=1` to prevent a separate fallback store.
+
 Start the daemon with `npx -y @agentmemory/agentmemory@latest`. Choose [stdio](#standard-mcp-block) for a local client that starts a command or [Streamable HTTP](#mcp-over-streamable-http) for a client that takes a URL. Use [workspace credentials](#workspaces) for delegated access.
 
 ## Standard MCP block
@@ -98,7 +100,7 @@ The daemon advertises 48 tools by default. To enable all 54 tools, including `me
 | `memory_compress_file` | Compress markdown files while preserving structure |
 | `memory_save` | Save an insight, decision, or pattern |
 | `memory_file_history` | Past observations about specific files |
-| `memory_patterns` | Detect recurring patterns |
+| `memory_patterns` | Detect recurring patterns or [review project lessons](#review-project-lessons) |
 | `memory_sessions` | List recent sessions |
 | `memory_smart_search` | Hybrid semantic + keyword search |
 | `memory_vision_search` | Search image observations |
@@ -150,6 +152,30 @@ The daemon advertises 48 tools by default. To enable all 54 tools, including `me
 </details>
 
 See the [generated MCP tool reference](../plugin/skills/agentmemory-mcp-tools/REFERENCE.md) for the full registry and arguments.
+
+### Review project lessons
+
+Check that the personal daemon advertises the options below in `tools/list`. Older servers may ignore unfamiliar options and perform an unfiltered operation.
+
+Start with a read-only preview. Replace `app` with the exact project you used at capture.
+
+```text
+memory_patterns {"project":"app","review":true,"limit":10}
+```
+
+The preview looks for the same correction or error in at least two indexed sessions. It checks up to 20 sessions and up to 50 observations per session. It uses one agent at a time. Supply `agentId` or use the configured identity. Without either, only unassigned sessions qualify. Missing indexes stop the scan.
+
+For a weekly review, have your scheduler send the same JSON to authenticated `POST /agentmemory/generate-rules`. Check for `preview: true` and the expected scope. Compare each proposal's stable `id` and `sourceIds` with the last review. Treat `truncated: true` as partial coverage. The server runs no timer and calls no model for this preview.
+
+Use the [lesson skill](../plugin/skills/lesson/SKILL.md) to turn a verified pattern into a test, lint rule, CI check or skill diff. For example, a ZIP listing test should accept both LF and CRLF and still reject a missing file. The preview never writes rules or runs checks.
+
+For editable notes, approve a project-wide export first. Lessons are shared across agents in the project.
+
+```text
+memory_obsidian_export {"project":"app","principles":true}
+```
+
+Open `indexPath` on the daemon host. Record the check path, counterexample, date and outcome in the linked note. Exports preserve existing files and create a new index when the links change. Local edits stay in Markdown. Deleting a lesson in AgentMemory leaves previously exported copies on disk.
 
 ### Memory slots
 

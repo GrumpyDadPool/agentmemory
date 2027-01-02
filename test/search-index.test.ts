@@ -50,6 +50,27 @@ describe("SearchIndex", () => {
     expect(results[0].obsId).toBe("obs_1");
   });
 
+  it("gives explicit terms full weight even when they are synonyms", () => {
+    for (const term of ["db", "database", "datastore"]) {
+      index.add(makeObs({
+        id: term, title: term, subtitle: "", narrative: "", facts: [], concepts: [], files: [],
+      }));
+    }
+
+    const dbOnly = index.search("db");
+    const fullWeight = dbOnly[0].score;
+    expect(dbOnly[0].obsId).toBe("db");
+    for (const query of ["db database", "database db", "db ＤＡＴＡＢＡＳＥＳ database"]) {
+      const hits = index.search(query);
+      expect(hits.slice(0, 2).map(hit => hit.obsId).sort(), query).toEqual(["database", "db"]);
+      expect(hits.map(hit => [hit.obsId, hit.score]).sort(), query).toEqual([
+        ["database", fullWeight],
+        ["datastore", fullWeight * 0.7],
+        ["db", fullWeight],
+      ]);
+    }
+  });
+
   it("keeps combining marks with their words and symbols between words", () => {
     const title = "परियोजना، المَشروع, Ｒｉｖｅｒ™Review \u0301\u0302";
     expect(queryKeywords(title)).toEqual(["परियोजना", "المَشروع", "River", "Review"]);
@@ -122,6 +143,23 @@ describe("SearchIndex", () => {
       expect(index.search(query).map(hit => hit.obsId)).toEqual(["obs_1"]);
     }
     expect(index.search("uth.ts")).toEqual([]);
+  });
+
+  it.each(["Acme Project", "Acme  Project"])("looks up paths through %s without matching their fragments", (directory) => {
+    const base = { title: "", subtitle: "", narrative: "", facts: [], concepts: [] };
+    const path = "src/" + directory + "/auth.ts";
+    index.add(makeObs({ ...base, id: "target", files: [path] }));
+    index.add(makeObs({ ...base, id: "other-file", files: ["src/" + directory + "/work.ts"] }));
+    index.add(makeObs({ ...base, id: "other-project", files: ["src/Another/Project/auth.ts"] }));
+
+    for (const loaded of [index, SearchIndex.deserialize(index.serialize())]) {
+      for (const query of [path, "  ./" + path + "  ", directory + "/auth.ts", path.replaceAll("/", "\\")]) {
+        expect(loaded.search(query).map(hit => hit.obsId), query).toEqual(["target"]);
+      }
+      expect(loaded.search(path, 20, "all", id => id !== "target")).toEqual([]);
+      expect(loaded.search("auth.ts").map(hit => hit.obsId).sort()).toEqual(["other-project", "target"]);
+      expect(loaded.search("edit " + path).map(hit => hit.obsId)).toContain("other-file");
+    }
   });
 
   it("keeps dotted prefixes searchable without completing file extensions in paths", () => {
@@ -501,6 +539,29 @@ describe("SearchIndex", () => {
     const stale = JSON.parse(encoded);
     stale.totalDocLength = 0;
     expect(SearchIndex.deserialize(JSON.stringify(stale)).search("cobalt")).toEqual(index.search("cobalt"));
+  });
+
+  it("keeps older spaced-path matches visible after adding a file to a v5 snapshot", () => {
+    const path = "src/Acme Project/auth.ts";
+    const terms = ["src/acme", "project/auth.ts"];
+    const snapshot = SearchIndex.deserialize(JSON.stringify({
+      v: 5,
+      entries: [["old-target", { sessionId: "ses_1", termCount: terms.length }]],
+      inverted: terms.map(term => [term, ["old-target"]]),
+      docTerms: [["old-target", terms.map(term => [term, 1])]],
+    }));
+    snapshot.add(makeObs({ id: "new-target", files: [path] }));
+    for (const loaded of [snapshot, SearchIndex.deserialize(snapshot.serialize())]) {
+      index.restoreFrom(loaded);
+      for (const candidate of [loaded, index]) {
+        expect(candidate.search(path).map(hit => hit.obsId).sort()).toEqual(["new-target", "old-target"]);
+        expect(candidate.search(path, 20, "all", id => id === "old-target").map(hit => hit.obsId)).toEqual(["old-target"]);
+      }
+    }
+    index.clear();
+    index.add(makeObs({ id: "target", files: [path] }));
+    index.add(makeObs({ id: "other", files: ["src/Acme Project/work.ts"] }));
+    expect(index.search(path).map(hit => hit.obsId)).toEqual(["target"]);
   });
 
   it("upgrades v4 whole-token stems without giving new paths the same fallback", () => {
@@ -1031,6 +1092,64 @@ describe("SearchIndex", () => {
     ]);
     expect(segmentCjk("leading 项目")).toEqual(["leading", "项目"]);
     expect(segmentCjk("项目 trailing")).toEqual(["项目", "trailing"]);
+  });
+
+  it("segments adjacent Han, kana and Hangul in source order", () => {
+    expect(segmentCjk("项目메모리测试")).toEqual(["项目", "메모리", "测试"]);
+    expect(segmentCjk("日本語メモ메모리")).toEqual([
+      ...segmentCjk("日本語メモ"),
+      "메모리",
+    ]);
+    expect(segmentCjk("𠮷한")).toEqual(["𠮷", "한"]);
+    expect(segmentCjk("项目ㅁ测试")).toEqual(["项目", "ㅁ", "测试"]);
+  });
+
+  it.each([
+    ["项目메모리", ["项目", "메모리"]],
+    ["메모리项目", ["메모리", "项目"]],
+    ["项目메모리测试", ["项目", "메모리", "测试"]],
+    ["日本語メモ메모리", ["日本語", "메모리"]],
+    ["메모리日本語のメモ", ["메모리", "日本語", "メモ"]],
+    ["日한", ["日", "한"]],
+    ["한メ", ["한", "メ"]],
+    ["ㅁ日", ["ㅁ", "ᄆ", "日"]],
+  ])("finds a memory titled %s by each script", (title, queries) => {
+    index.add(
+      makeObs({
+        id: "note",
+        title,
+        subtitle: "",
+        narrative: "",
+        facts: [],
+        concepts: [],
+        files: [],
+      }),
+      "memory",
+    );
+
+    for (const query of queries) {
+      expect(index.search(query).map(({ obsId }) => obsId), query).toEqual(["note"]);
+    }
+    expect(index.search("不存在")).toEqual([]);
+  });
+
+  it("keeps single-character CJK terms without indexing other one-letter words", () => {
+    index.add(makeObs({ title: "日 한 メ x" }));
+    for (const query of ["日", "한", "メ"]) {
+      expect(index.search(query).map(({ obsId }) => obsId), query).toEqual(["obs_1"]);
+    }
+    expect(index.search("x")).toEqual([]);
+  });
+
+  it("keeps single-character CJK terms when selecting query keywords", () => {
+    index.add(makeObs({ title: "日한" }));
+    expect(index.search("alpha beta gamma delta 日").map(({ obsId }) => obsId)).toEqual(["obs_1"]);
+  });
+
+  it("does not let single-character CJK terms trigger keyword selection", () => {
+    index.add(makeObs({ id: "literal", title: "the who" }));
+    index.add(makeObs({ id: "cjk", title: "日" }));
+    expect(index.search("the who is 日").map(({ obsId }) => obsId).sort()).toEqual(["cjk", "literal"]);
   });
 
   it("indexes source.userPrompt so the user's own CJK words are searchable", () => {
